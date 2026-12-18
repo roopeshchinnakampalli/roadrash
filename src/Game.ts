@@ -7,6 +7,7 @@ import { TrafficCar, PoliceBike, PoliceState } from './Traffic';
 import { Assets, RIVAL_PALETTES } from './Assets';
 import { AudioEngine } from './Audio';
 import { TRACKS, TrackConfig } from './Tracks';
+import { BIKE_CATALOG, CareerManager, RacePayout } from './Career';
 import {
     SCREEN_WIDTH,
     SCREEN_HEIGHT,
@@ -26,6 +27,7 @@ export class Game {
     private renderer: Renderer;
     private player: Player;
     private audio: AudioEngine;
+    private career: CareerManager;
 
     private opponents: Opponent[] = [];
     private traffic: TrafficCar[] = [];
@@ -34,6 +36,12 @@ export class Game {
     private mode: GameMode = 'TITLE';
     private selectedTrackIndex: number = 0;
     private currentTrack: TrackConfig = TRACKS[0];
+
+    private shopSelectedIndex: number = 0;
+    private shopMessage: string | null = null;
+    private shopMessageTimer: number = 0;
+    private resetConfirmArmed: boolean = false;
+    private lastPayout: RacePayout | null = null;
 
     private lastTime: number = 0;
     private gdt: number = 0;
@@ -58,14 +66,18 @@ export class Game {
         this.canvas.width = SCREEN_WIDTH;
         this.canvas.height = SCREEN_HEIGHT;
 
+        this.career = new CareerManager();
         this.audio = new AudioEngine();
         this.input = new Input();
         this.input.onFirstInput(() => this.audio.unlock());
 
         Assets.init(this.currentTrack);
+        const equipped = this.career.getEquippedBike();
+        Assets.setPlayerBikePalette(equipped.paletteIndex);
+
         this.road = new Road(this.currentTrack);
         this.renderer = new Renderer(this.canvas);
-        this.player = new Player();
+        this.player = new Player(equipped);
 
         this.bindCanvasClicks();
         this.setupTitleDemo();
@@ -82,24 +94,87 @@ export class Game {
             const my = ((e.clientY - rect.top) / rect.height) * SCREEN_HEIGHT;
 
             if (this.mode === 'TITLE') {
-                // Track card hitboxes
-                if (my >= 194 && my <= 338) {
-                    if (mx >= 54 && mx <= 382) {
-                        this.selectTrack(0);
-                        return;
-                    }
-                    if (mx >= SCREEN_WIDTH - 382 && mx <= SCREEN_WIDTH - 54) {
-                        this.selectTrack(1);
-                        return;
+                // [B] BIKE SHOP button (x=610..762, y=19..47)
+                if (mx >= 610 && mx <= 762 && my >= 18 && my <= 48) {
+                    this.openShop();
+                    return;
+                }
+                // 5-Stage horizontal selector cards (y=150..234)
+                if (my >= 150 && my <= 234) {
+                    for (let idx = 0; idx < TRACKS.length; idx++) {
+                        const cardX = 28 + idx * 150;
+                        if (mx >= cardX && mx <= cardX + 142) {
+                            this.selectTrack(idx);
+                            return;
+                        }
                     }
                 }
-                if (my >= 490) {
+                // Start Race button (y=496..542)
+                if (mx >= 204 && mx <= 596 && my >= 494 && my <= 544) {
                     this.startRace();
+                    return;
+                }
+            } else if (this.mode === 'SHOP') {
+                // [ESC] BACK button (x=634..760, y=22..52)
+                if (mx >= 634 && mx <= 760 && my >= 20 && my <= 54) {
+                    this.closeShop();
+                    return;
+                }
+                // 5 Bike catalog tabs (y=72..144)
+                if (my >= 72 && my <= 144) {
+                    for (let idx = 0; idx < BIKE_CATALOG.length; idx++) {
+                        const cardX = 28 + idx * 150;
+                        if (mx >= cardX && mx <= cardX + 142) {
+                            this.shopSelectedIndex = idx;
+                            this.resetConfirmArmed = false;
+                            this.audio.playMenuTick();
+                            return;
+                        }
+                    }
+                }
+                // Buy / Equip button (x=338..742, y=412..454)
+                if (mx >= 338 && mx <= 742 && my >= 410 && my <= 456) {
+                    this.handleShopAction();
+                    return;
                 }
             } else if (this.mode === 'FINISHED' || this.mode === 'BUSTED' || this.mode === 'WRECKED') {
                 this.startRace();
             }
         });
+    }
+
+    private setShopToast(msg: string) {
+        this.shopMessage = msg;
+        this.shopMessageTimer = 2.6;
+    }
+
+    private openShop() {
+        const equipped = this.career.getEquippedBike();
+        this.shopSelectedIndex = Math.max(0, BIKE_CATALOG.findIndex((b) => b.id === equipped.id));
+        this.shopMessage = null;
+        this.resetConfirmArmed = false;
+        this.mode = 'SHOP';
+        this.audio.playMenuTick();
+    }
+
+    private closeShop() {
+        this.resetConfirmArmed = false;
+        this.setupTitleDemo();
+        this.audio.playMenuTick();
+    }
+
+    private handleShopAction() {
+        const spec = BIKE_CATALOG[this.shopSelectedIndex];
+        if (!spec) return;
+        const result = this.career.buyOrEquip(spec.id);
+        this.setShopToast(result.message);
+        if (result.ok) {
+            Assets.setPlayerBikePalette(spec.paletteIndex);
+            if (result.action === 'bought') this.audio.playPurchase();
+            else this.audio.playMenuTick();
+        } else {
+            this.audio.playBusted();
+        }
     }
 
     private selectTrack(index: number) {
@@ -119,19 +194,23 @@ export class Game {
         this.mode = 'TITLE';
         this.currentTrack = TRACKS[this.selectedTrackIndex];
         Assets.buildTrackBackgrounds(this.currentTrack);
+        Assets.setPlayerBikePalette(this.career.getEquippedBike().paletteIndex);
         this.road.loadTrack(this.currentTrack);
         this.position = 0;
         this.opponents = [];
         this.police = [];
+        this.lastPayout = null;
         this.spawnTraffic();
     }
 
     private startRace() {
         this.currentTrack = TRACKS[this.selectedTrackIndex];
+        const equipped = this.career.getEquippedBike();
         Assets.buildTrackBackgrounds(this.currentTrack);
+        Assets.setPlayerBikePalette(equipped.paletteIndex);
         this.road.loadTrack(this.currentTrack);
 
-        this.player.reset();
+        this.player.reset(equipped);
         this.position = 0;
         this.player.z = PLAYER_Z;
         this.raceTime = 0;
@@ -142,6 +221,7 @@ export class Game {
         this.callouts = [];
         this.lastCombatTarget = null;
         this.targetDisplayTimer = 0;
+        this.lastPayout = null;
 
         this.spawnRivals();
         this.spawnTraffic();
@@ -152,6 +232,19 @@ export class Game {
         this.lastCountdownInt = 4;
     }
 
+    private finishRaceWithOutcome(outcome: 'FINISHED' | 'BUSTED' | 'WRECKED') {
+        this.mode = outcome;
+        const rank = this.computeRaceRank();
+        this.lastPayout = this.career.applyRaceOutcome(
+            outcome,
+            this.currentTrack.id,
+            this.currentTrack.firstPlacePrize,
+            rank,
+            this.raceTime,
+            this.player.knockdowns
+        );
+    }
+
     private spawnRivals() {
         this.opponents = [];
         const count = Math.min(this.currentTrack.rivalCount, RIVAL_ROSTER.length);
@@ -160,7 +253,7 @@ export class Game {
             const row = Math.floor(i / 2);
             const laneX = i % 2 === 0 ? -0.45 : 0.45;
             const startZ = PLAYER_Z + 450 + row * 480;
-            this.opponents.push(new Opponent(profile, laneX, startZ));
+            this.opponents.push(new Opponent(profile, laneX, startZ, this.currentTrack.rivalSpeedMult));
         }
     }
 
@@ -171,7 +264,7 @@ export class Game {
         for (let i = 0; i < count; i++) {
             const z = 3200 + (i / count) * usableLen;
             const oncoming = i % 2 === 0;
-            // Oncoming cars stick to left lane (-0.64); same-way traffic uses middle/right (+0.05 or +0.62)
+            // Oncoming cars stick to left lane (-0.64); same-way traffic uses middle/right (+0.06 or +0.64)
             const x = oncoming ? -0.64 : i % 4 === 1 ? 0.06 : 0.64;
             this.traffic.push(new TrafficCar(x, z, oncoming, i % 4));
         }
@@ -179,7 +272,7 @@ export class Game {
 
     private spawnPolice() {
         this.police = [];
-        const names = ["O'LEARY", 'MACK', 'HIGGINS'];
+        const names = ["O'LEARY", 'MACK', 'HIGGINS', 'BURKE'];
         const count = this.currentTrack.policeCount;
         for (let i = 0; i < count; i++) {
             const fraction = (i + 1) / (count + 1);
@@ -190,6 +283,20 @@ export class Game {
 
     private addCallout(text: string, color: string, x = SCREEN_WIDTH / 2, y = 210) {
         this.callouts.push({ text, color, x, y, timer: 1.15, maxTimer: 1.15 });
+    }
+
+    private tickAttractBackdrop(dt: number) {
+        const demoSpeed = 6200;
+        this.position = (this.position + demoSpeed * dt) % (this.road.finishZ - 4000);
+        const seg = this.road.getSegment(this.position);
+        this.skyOffset += seg.curve * dt * 14;
+        this.hillOffset += seg.curve * dt * 36;
+        this.treeOffset += seg.curve * dt * 76;
+        this.player.x = Math.sin(this.animTime * 0.6) * 0.25;
+
+        for (const car of this.traffic) car.update(dt, this.road.totalLength);
+        this.assignEntitiesToSegments();
+        this.audio.updateContinuous(dt, false, 0, 1, 0, false, 0);
     }
 
     private update(dt: number) {
@@ -206,22 +313,52 @@ export class Game {
                 this.selectTrack(this.selectedTrackIndex - 1);
             } else if (this.input.wasJustPressed('ArrowRight') || this.input.wasJustPressed('d')) {
                 this.selectTrack(this.selectedTrackIndex + 1);
+            } else if (this.input.wasJustPressed('b')) {
+                this.openShop();
             } else if (this.input.wasJustPressed('Enter') || this.input.wasJustPressed('Space')) {
                 this.startRace();
             }
 
-            // Smooth attract camera scroll
-            const demoSpeed = 6200;
-            this.position = (this.position + demoSpeed * dt) % (this.road.finishZ - 4000);
-            const seg = this.road.getSegment(this.position);
-            this.skyOffset += seg.curve * dt * 14;
-            this.hillOffset += seg.curve * dt * 36;
-            this.treeOffset += seg.curve * dt * 76;
-            this.player.x = Math.sin(this.animTime * 0.6) * 0.25;
+            this.tickAttractBackdrop(dt);
+            this.input.clearJustPressed();
+            return;
+        }
 
-            for (const car of this.traffic) car.update(dt, this.road.totalLength);
-            this.assignEntitiesToSegments();
-            this.audio.updateContinuous(dt, false, 0, 1, 0, false, 0);
+        // Handle Bike Shop showroom
+        if (this.mode === 'SHOP') {
+            if (this.shopMessageTimer > 0) {
+                this.shopMessageTimer = Math.max(0, this.shopMessageTimer - dt);
+                if (this.shopMessageTimer === 0) this.shopMessage = null;
+            }
+
+            if (this.input.wasJustPressed('ArrowLeft') || this.input.wasJustPressed('a')) {
+                this.shopSelectedIndex = (this.shopSelectedIndex - 1 + BIKE_CATALOG.length) % BIKE_CATALOG.length;
+                this.resetConfirmArmed = false;
+                this.audio.playMenuTick();
+            } else if (this.input.wasJustPressed('ArrowRight') || this.input.wasJustPressed('d')) {
+                this.shopSelectedIndex = (this.shopSelectedIndex + 1) % BIKE_CATALOG.length;
+                this.resetConfirmArmed = false;
+                this.audio.playMenuTick();
+            } else if (this.input.wasJustPressed('Enter') || this.input.wasJustPressed('Space')) {
+                this.handleShopAction();
+            } else if (this.input.wasJustPressed('Escape') || this.input.wasJustPressed('b')) {
+                this.closeShop();
+            } else if (this.input.wasJustPressed('0')) {
+                if (!this.resetConfirmArmed) {
+                    this.resetConfirmArmed = true;
+                    this.setShopToast('PRESS 0 AGAIN TO RESET CAREER SAVE');
+                    this.audio.playMenuTick();
+                } else {
+                    this.career.resetCareer();
+                    Assets.setPlayerBikePalette(this.career.getEquippedBike().paletteIndex);
+                    this.shopSelectedIndex = 0;
+                    this.resetConfirmArmed = false;
+                    this.setShopToast('CAREER RESET TO $500');
+                    this.audio.playMenuTick();
+                }
+            }
+
+            this.tickAttractBackdrop(dt);
             this.input.clearJustPressed();
             return;
         }
@@ -247,10 +384,12 @@ export class Game {
             return;
         }
 
-        // Quick restart / menu from End screens
+        // Quick restart / shop / stage select from End screens
         if (this.mode === 'FINISHED' || this.mode === 'BUSTED' || this.mode === 'WRECKED') {
             if (this.input.wasJustPressed('Enter') || this.input.wasJustPressed('r')) {
                 this.startRace();
+            } else if (this.input.wasJustPressed('b')) {
+                this.openShop();
             } else if (this.input.wasJustPressed('t') || this.input.wasJustPressed('Escape')) {
                 this.setupTitleDemo();
             }
@@ -284,7 +423,7 @@ export class Game {
             if (this.countdownTimer <= 0) {
                 this.mode = 'RACING';
                 this.audio.playCountdown(true);
-                this.addCallout('GO!!', '#69F0AE', SCREEN_WIDTH / 2, 180);
+                this.addCallout('GO!!', '#69F0AE', SCREEN_WIDTH / 2, 118);
             }
             this.assignEntitiesToSegments();
             this.audio.updateContinuous(dt, true, 0.32, 1, 0.1, false, 0);
@@ -312,6 +451,11 @@ export class Game {
 
         if (playerEvents.startedAttack) {
             this.audio.playSwing();
+        }
+        if (playerEvents.triggeredNitro) {
+            this.audio.playNitro();
+            this.cameraShake = Math.max(this.cameraShake, 6);
+            this.addCallout('NITRO BOOST!!', '#40C4FF', SCREEN_WIDTH / 2, 185);
         }
         if (playerEvents.jumped) {
             this.addCallout('BIG AIR!', '#80DEEA', SCREEN_WIDTH / 2, 195);
@@ -369,14 +513,14 @@ export class Game {
 
         // Check Bike Wrecked
         if (this.player.bikeHealth <= 0 && this.mode === 'RACING') {
-            this.mode = 'WRECKED';
+            this.finishRaceWithOutcome('WRECKED');
             this.audio.playCrash();
             this.addCallout('BIKE WRECKED!', '#FF7043', SCREEN_WIDTH / 2, 190);
         }
 
         // Check Finish Line!
         if (curPlayerZ >= this.road.finishZ && this.mode === 'RACING') {
-            this.mode = 'FINISHED';
+            this.finishRaceWithOutcome('FINISHED');
             this.audio.playFinish();
             this.addCallout('FINISH!', '#FFD54F', SCREEN_WIDTH / 2, 180);
         }
@@ -626,7 +770,7 @@ export class Game {
             // BUSTED check if player crashed with officer right on top of them!
             if (this.player.isCrashed() && cop.sirenActive && dz < 360 && this.mode === 'RACING') {
                 this.player.state = PlayerState.Busted;
-                this.mode = 'BUSTED';
+                this.finishRaceWithOutcome('BUSTED');
                 this.audio.playBusted();
                 this.addCallout('BUSTED!!', '#FF1744', SCREEN_WIDTH / 2, 185);
                 return;
@@ -786,7 +930,6 @@ export class Game {
                 });
             }
         }
-        // Sort furthest to closest so closer contacts paint on top in mirrors
         contacts.sort((a, b) => b.dist - a.dist);
         return contacts;
     }
@@ -819,6 +962,11 @@ export class Game {
             mode: this.mode,
             selectedTrackIndex: this.selectedTrackIndex,
             track: this.currentTrack,
+            career: this.career.data,
+            equippedBike: this.career.getEquippedBike(),
+            shopSelectedIndex: this.shopSelectedIndex,
+            shopMessage: this.shopMessage,
+            payout: this.lastPayout,
             countdownValue: Math.max(0, Math.ceil(this.countdownTimer)),
             raceRank: this.computeRaceRank(),
             totalRacers: this.opponents.length + 1,

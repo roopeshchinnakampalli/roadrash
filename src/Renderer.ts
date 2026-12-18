@@ -15,6 +15,7 @@ import {
 import { Sprite, SpriteType } from './Sprite';
 import { Assets, RiderSpriteSet } from './Assets';
 import { TrackConfig, TRACKS } from './Tracks';
+import { BIKE_CATALOG, BikeSpec, CareerSave, RacePayout } from './Career';
 
 export interface FloatingCallout {
     text: string;
@@ -41,9 +42,14 @@ export interface ActiveCombatTarget {
 }
 
 export interface RenderState {
-    mode: 'TITLE' | 'COUNTDOWN' | 'RACING' | 'PAUSED' | 'FINISHED' | 'BUSTED' | 'WRECKED';
+    mode: 'TITLE' | 'SHOP' | 'COUNTDOWN' | 'RACING' | 'PAUSED' | 'FINISHED' | 'BUSTED' | 'WRECKED';
     selectedTrackIndex: number;
     track: TrackConfig;
+    career: CareerSave;
+    equippedBike: BikeSpec;
+    shopSelectedIndex: number;
+    shopMessage: string | null;
+    payout: RacePayout | null;
     countdownValue: number; // 3, 2, 1, 0 (GO)
     raceRank: number;
     totalRacers: number;
@@ -244,29 +250,36 @@ export class Renderer {
             }
         }
 
+        const isMenuMode = state.mode === 'TITLE' || state.mode === 'SHOP';
+
         // 4. Player Superbike (or Wipeout / Run-Back Recovery!)
-        if (state.mode !== 'TITLE') {
+        if (!isMenuMode) {
             this.drawPlayer(player, state);
+            if (player.nitroTimer > 0) {
+                this.drawNitroSpeedLines(state.animTime);
+            }
         }
 
         // 5. Floating combat callouts (POW!, STOLE CHAIN!, AIRTIME!)
         this.drawCallouts(state.callouts);
 
-        // 6. Top Race Strip (Rank, Distance, Weapon, Time, Police Alert)
-        if (state.mode !== 'TITLE') {
+        // 6. Top Race Strip (Rank, Distance, Weapon, Nitro, Time, Police Alert)
+        if (!isMenuMode) {
             this.drawTopHUD(player, state);
         }
 
         ctx.restore(); // End viewport clip
 
         // 7. Classic Road Rash Bottom Dashboard (Speedo, Tach, Mirrors, Condition)
-        if (state.mode !== 'TITLE') {
+        if (!isMenuMode) {
             this.drawDashboard(player, state);
         }
 
-        // 8. State Overlays (Title, Countdown, Pause, Results/Busted/Wrecked)
+        // 8. State Overlays (Title, Shop, Countdown, Pause, Results/Busted/Wrecked)
         if (state.mode === 'TITLE') {
             this.drawTitleScreen(state);
+        } else if (state.mode === 'SHOP') {
+            this.drawShopScreen(state);
         } else if (state.mode === 'COUNTDOWN') {
             this.drawCountdown(state.countdownValue);
         } else if (state.mode === 'PAUSED') {
@@ -435,6 +448,18 @@ export class Renderer {
             case SpriteType.PALM:
                 asset = Assets.palm;
                 widthRatio = 1.02;
+                break;
+            case SpriteType.REDWOOD:
+                asset = Assets.redwood;
+                widthRatio = 1.15;
+                break;
+            case SpriteType.CYPRESS:
+                asset = Assets.cypress;
+                widthRatio = 0.68;
+                break;
+            case SpriteType.CACTUS:
+                asset = Assets.cactus;
+                widthRatio = 0.72;
                 break;
             case SpriteType.POLE:
                 asset = Assets.pole;
@@ -684,6 +709,42 @@ export class Renderer {
             ctx.filter = 'brightness(2.3)';
         }
         ctx.drawImage(asset, centerX - w / 2, baseY - h + 10 + vibration - jumpLiftPx, w, h);
+
+        // Twin Nitro exhaust flames!
+        if (player.nitroTimer > 0 && !player.isCrashed()) {
+            const flicker = 0.75 + Math.sin(state.animTime * 60) * 0.25;
+            const flameY = baseY - 22 + vibration - jumpLiftPx;
+            for (const pipeOffset of [-28, 28]) {
+                ctx.fillStyle = 'rgba(41, 182, 246, 0.85)';
+                ctx.beginPath();
+                ctx.ellipse(centerX + pipeOffset, flameY + 8, 8 * flicker, 18 * flicker, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#FFF59D';
+                ctx.beginPath();
+                ctx.ellipse(centerX + pipeOffset, flameY + 4, 4 * flicker, 10 * flicker, 0, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        ctx.restore();
+    }
+
+    private drawNitroSpeedLines(animTime: number) {
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(128, 222, 234, 0.5)';
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 14; i++) {
+            const side = i % 2 === 0 ? -1 : 1;
+            const phase = ((animTime * 4 + i * 0.37) % 1);
+            const y = 70 + ((i * 33) % (VIEWPORT_HEIGHT - 120));
+            const xOuter = side < 0 ? 0 : this.width;
+            const len = 36 + phase * 65;
+            ctx.beginPath();
+            ctx.moveTo(xOuter, y);
+            ctx.lineTo(xOuter - side * len, y + (y - HORIZON_Y) * 0.08);
+            ctx.stroke();
+        }
         ctx.restore();
     }
 
@@ -724,6 +785,14 @@ export class Renderer {
         ctx.fillStyle = '#90A4AE';
         ctx.font = 'bold 13px monospace';
         ctx.fillText(`/${state.totalRacers}`, 64, 25);
+
+        // Nitro Charges (for upgraded bikes)
+        if (player.maxNitroCharges > 0) {
+            ctx.fillStyle = player.nitroTimer > 0 ? '#40C4FF' : '#80DEEA';
+            ctx.font = 'bold 11px monospace';
+            const dots = '●'.repeat(player.nitroCharges) + '○'.repeat(player.maxNitroCharges - player.nitroCharges);
+            ctx.fillText(`NOS ${dots}`, 108, 24);
+        }
 
         // Track name & distance remaining bar
         ctx.fillStyle = '#CFD8DC';
@@ -1035,110 +1104,403 @@ export class Renderer {
         const ctx = this.ctx;
         ctx.fillStyle = 'rgba(8, 12, 20, 0.72)';
         ctx.fillRect(0, 0, this.width, this.height);
+        ctx.save();
+
+        // Top Career Status Header Bar
+        ctx.fillStyle = 'rgba(12, 17, 26, 0.94)';
+        ctx.fillRect(28, 14, this.width - 56, 38);
+        ctx.strokeStyle = '#455A64';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(28, 14, this.width - 56, 38);
+
+        const qualifiedCount = TRACKS.filter((t) => state.career.records[t.id]?.qualified).length;
+        ctx.textAlign = 'left';
+        ctx.font = 'bold 13px monospace';
+        ctx.fillStyle = '#69F0AE';
+        ctx.fillText(`CASH: $${state.career.cash.toLocaleString()}`, 42, 37);
+
+        ctx.fillStyle = '#80DEEA';
+        ctx.fillText(`BIKE: ${state.equippedBike.name}`, 185, 37);
+
+        ctx.fillStyle = qualifiedCount === TRACKS.length ? '#FFD54F' : '#CFD8DC';
+        ctx.fillText(
+            qualifiedCount === TRACKS.length
+                ? `★ CHAMPION (${qualifiedCount}/${TRACKS.length}) ★`
+                : `QUALIFIED: ${qualifiedCount}/${TRACKS.length}`,
+            416,
+            37
+        );
+
+        // Clickable [B] BIKE SHOP button
+        ctx.fillStyle = '#D84315';
+        ctx.fillRect(610, 19, 152, 28);
+        ctx.strokeStyle = '#FFD54F';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(610, 19, 152, 28);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 12px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('[B] BIKE SHOP', 686, 37);
 
         // Classic flaming retro logo banner
-        ctx.save();
         ctx.textAlign = 'center';
-        ctx.font = 'italic bold 74px monospace';
+        ctx.font = 'italic bold 60px monospace';
         ctx.fillStyle = '#000000';
-        ctx.fillText('ROAD RASH', this.width / 2 + 5, 112);
+        ctx.fillText('ROAD RASH', this.width / 2 + 4, 114);
 
-        const titleGrad = ctx.createLinearGradient(0, 48, 0, 112);
+        const titleGrad = ctx.createLinearGradient(0, 62, 0, 114);
         titleGrad.addColorStop(0, '#FFF176');
         titleGrad.addColorStop(0.5, '#FF9800');
         titleGrad.addColorStop(1, '#D32F2F');
         ctx.fillStyle = titleGrad;
-        ctx.fillText('ROAD RASH', this.width / 2, 108);
-
+        ctx.fillText('ROAD RASH', this.width / 2, 110);
         ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 2;
-        ctx.strokeText('ROAD RASH', this.width / 2, 108);
+        ctx.lineWidth = 1.8;
+        ctx.strokeText('ROAD RASH', this.width / 2, 110);
 
-        ctx.fillStyle = '#90CAF9';
-        ctx.font = 'bold 14px monospace';
-        ctx.fillText('CLASSIC 2.5D BROWSER EDITION  •  MILESTONE 1', this.width / 2, 136);
-
-        // Track selector cards
         ctx.fillStyle = '#FFD54F';
-        ctx.font = 'bold 14px monospace';
-        ctx.fillText('SELECT STAGE  ( ← / → )', this.width / 2, 178);
+        ctx.font = 'bold 12px monospace';
+        ctx.fillText('SELECT STAGE  ( ← / →  OR CLICK )', this.width / 2, 138);
 
+        // 5-Stage Horizontal Selector Strip
         TRACKS.forEach((track, idx) => {
-            const cardW = 328;
-            const cardH = 144;
-            const cardX = idx === 0 ? 54 : this.width - 54 - cardW;
-            const cardY = 194;
+            const cardW = 142;
+            const cardH = 84;
+            const cardX = 28 + idx * 150;
+            const cardY = 150;
             const selected = idx === state.selectedTrackIndex;
+            const rec = state.career.records[track.id];
 
-            ctx.fillStyle = selected ? 'rgba(30, 40, 56, 0.96)' : 'rgba(16, 20, 28, 0.85)';
+            ctx.fillStyle = selected ? 'rgba(34, 46, 66, 0.96)' : 'rgba(14, 18, 26, 0.88)';
             ctx.fillRect(cardX, cardY, cardW, cardH);
 
-            // Color biome preview stripe
+            // Mini biome sky + grass preview bar
             ctx.fillStyle = track.palette.skyTop;
-            ctx.fillRect(cardX + 4, cardY + 4, cardW - 8, 10);
+            ctx.fillRect(cardX + 3, cardY + 3, cardW - 6, 9);
             ctx.fillStyle = track.palette.light.grass;
-            ctx.fillRect(cardX + 4, cardY + 14, cardW - 8, 6);
+            ctx.fillRect(cardX + 3, cardY + 12, cardW - 6, 6);
 
             ctx.strokeStyle = selected ? '#FFD54F' : '#455A64';
-            ctx.lineWidth = selected ? 3 : 1.5;
+            ctx.lineWidth = selected ? 2.5 : 1.2;
             ctx.strokeRect(cardX, cardY, cardW, cardH);
 
-            ctx.textAlign = 'left';
-            ctx.fillStyle = selected ? '#FFD54F' : '#ECEFF1';
-            ctx.font = 'bold 20px monospace';
-            ctx.fillText(`${selected ? '▶ ' : ''}${track.name}`, cardX + 14, cardY + 46);
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#90A4AE';
+            ctx.font = 'bold 10px monospace';
+            ctx.fillText(`LVL ${track.level} • $${track.firstPlacePrize}`, cardX + cardW / 2, cardY + 33);
 
-            ctx.fillStyle = '#80CBC4';
-            ctx.font = 'bold 11px monospace';
-            ctx.fillText(`${track.location}  •  ${track.distanceMiles} MI`, cardX + 14, cardY + 66);
+            ctx.fillStyle = selected ? '#FFD54F' : '#FFFFFF';
+            ctx.font = 'bold 12px monospace';
+            ctx.fillText(track.name, cardX + cardW / 2, cardY + 52);
 
-            ctx.fillStyle = '#FFAB40';
-            ctx.fillText(track.difficulty, cardX + 14, cardY + 84);
-
-            ctx.fillStyle = '#CFD8DC';
-            ctx.font = '11px monospace';
-            this.wrapText(track.description, cardX + 14, cardY + 104, cardW - 28, 15);
+            if (rec?.qualified) {
+                ctx.fillStyle = '#69F0AE';
+                ctx.font = 'bold 10px monospace';
+                ctx.fillText(`★ BEST: #${rec.bestRank}`, cardX + cardW / 2, cardY + 72);
+            } else {
+                ctx.fillStyle = '#78909C';
+                ctx.font = '10px monospace';
+                ctx.fillText(`${track.distanceMiles} MI`, cardX + cardW / 2, cardY + 72);
+            }
         });
 
-        // Controls card
-        const ctrlY = 360;
+        // Selected Stage Detail Card
+        const selTrack = TRACKS[state.selectedTrackIndex];
+        const selRec = state.career.records[selTrack.id];
+        const detY = 248;
+        ctx.fillStyle = 'rgba(14, 19, 29, 0.93)';
+        ctx.fillRect(28, detY, this.width - 56, 108);
+        ctx.strokeStyle = '#FFD54F';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(28, detY, this.width - 56, 108);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#FFD54F';
+        ctx.font = 'bold 20px monospace';
+        ctx.fillText(`▶ ${selTrack.name}`, 44, detY + 30);
+
+        ctx.fillStyle = '#80CBC4';
+        ctx.font = 'bold 12px monospace';
+        ctx.fillText(`${selTrack.location}   •   ${selTrack.difficulty}   •   ${selTrack.distanceMiles} MI`, 44, detY + 50);
+
+        ctx.fillStyle = '#CFD8DC';
+        ctx.font = '12px monospace';
+        this.wrapText(selTrack.description, 44, detY + 72, 470, 16);
+
+        // Right-side stage stats box
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#69F0AE';
+        ctx.font = 'bold 15px monospace';
+        ctx.fillText(`1ST PRIZE: $${selTrack.firstPlacePrize.toLocaleString()}`, this.width - 44, detY + 30);
+        ctx.fillStyle = '#FFAB40';
+        ctx.font = 'bold 12px monospace';
+        ctx.fillText(`TRAFFIC: ${selTrack.trafficCount}  •  COPS: ${selTrack.policeCount}`, this.width - 44, detY + 52);
+
+        if (selRec) {
+            const bm = Math.floor(selRec.bestTime / 60);
+            const bs = Math.floor(selRec.bestTime % 60);
+            const bt = Math.floor((selRec.bestTime * 10) % 10);
+            ctx.fillStyle = selRec.qualified ? '#69F0AE' : '#B0BEC5';
+            ctx.fillText(
+                `BEST: #${selRec.bestRank}  (${bm}:${bs < 10 ? '0' : ''}${bs}.${bt})`,
+                this.width - 44,
+                detY + 76
+            );
+        } else {
+            ctx.fillStyle = '#78909C';
+            ctx.fillText('FINISH TOP 3 TO QUALIFY', this.width - 44, detY + 76);
+        }
+
+        // Controls & Tips Card
+        const ctrlY = 368;
         ctx.fillStyle = 'rgba(12, 16, 24, 0.9)';
-        ctx.fillRect(54, ctrlY, this.width - 108, 128);
+        ctx.fillRect(28, ctrlY, this.width - 56, 110);
         ctx.strokeStyle = '#546E7A';
         ctx.lineWidth = 1.5;
-        ctx.strokeRect(54, ctrlY, this.width - 108, 128);
+        ctx.strokeRect(28, ctrlY, this.width - 56, 110);
 
         ctx.textAlign = 'center';
         ctx.fillStyle = '#FFD54F';
-        ctx.font = 'bold 13px monospace';
-        ctx.fillText('CONTROLS & COMBAT TIPS', this.width / 2, ctrlY + 22);
+        ctx.font = 'bold 12px monospace';
+        ctx.fillText('CONTROLS & CAREER TIPS', this.width / 2, ctrlY + 20);
 
         ctx.fillStyle = '#ECEFF1';
-        ctx.font = '13px monospace';
-        ctx.fillText('↑ / W : Throttle      ↓ : Brake      ← / → : Steer & Lean', this.width / 2, ctrlY + 46);
-        ctx.fillText('A / Z / SPACE : Punch or Swing Weapon      S / X : Heavy Kick', this.width / 2, ctrlY + 68);
+        ctx.font = '12px monospace';
+        ctx.fillText('↑ / W : Throttle    ↓ : Brake    ← / → : Steer    SHIFT / N : Nitro Boost', this.width / 2, ctrlY + 44);
+        ctx.fillText('A / Z / SPACE : Punch or Weapon    S / X : Heavy Kick    B : Bike Shop', this.width / 2, ctrlY + 64);
+
         ctx.fillStyle = '#80DEEA';
         ctx.font = '11px monospace';
         ctx.fillText(
-            'Knock down armed rivals to STEAL their Club or Chain!',
+            'Win prize money & knockdown bonuses to buy faster superbikes — avoid getting BUSTED or WRECKED!',
             this.width / 2,
-            ctrlY + 94
-        );
-        ctx.fillText(
-            'Watch your mirrors for Cops — crashing near an officer gets you BUSTED.',
-            this.width / 2,
-            ctrlY + 112
+            ctrlY + 90
         );
 
-        // Flashing Start prompt
+        // Prominent Start Race Button
         const blink = Math.floor(state.animTime * 2.5) % 2 === 0;
-        ctx.fillStyle = blink ? '#FFD54F' : '#FF7043';
-        ctx.font = 'bold 24px monospace';
-        ctx.fillText('PRESS ENTER OR SPACE TO RACE!', this.width / 2, 536);
+        ctx.fillStyle = blink ? '#C62828' : '#E65100';
+        ctx.fillRect(204, 496, 392, 46);
+        ctx.strokeStyle = '#FFD54F';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(204, 496, 392, 46);
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 22px monospace';
+        ctx.fillText('PRESS ENTER TO RACE!', this.width / 2, 526);
 
         ctx.fillStyle = '#90A4AE';
+        ctx.font = '11px monospace';
+        ctx.fillText('P / ESC: Pause  •  R: Restart  •  M: Mute Audio  •  Progress Auto-Saved', this.width / 2, 574);
+        ctx.restore();
+    }
+
+    private drawShopScreen(state: RenderState) {
+        const ctx = this.ctx;
+        ctx.fillStyle = 'rgba(8, 11, 18, 0.88)';
+        ctx.fillRect(0, 0, this.width, this.height);
+        ctx.save();
+
+        // Top Shop Header Bar
+        ctx.fillStyle = '#141B26';
+        ctx.fillRect(28, 16, this.width - 56, 42);
+        ctx.strokeStyle = '#FFD54F';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(28, 16, this.width - 56, 42);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#FFD54F';
+        ctx.font = 'bold 20px monospace';
+        ctx.fillText('★ ROAD RASH BIKE SHOP ★', 44, 43);
+
+        ctx.fillStyle = '#69F0AE';
+        ctx.font = 'bold 16px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(`CASH: $${state.career.cash.toLocaleString()}`, 480, 43);
+
+        // Back Button
+        ctx.fillStyle = '#37474F';
+        ctx.fillRect(634, 22, 126, 30);
+        ctx.strokeStyle = '#B0BEC5';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(634, 22, 126, 30);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 12px monospace';
+        ctx.fillText('[ESC] BACK', 697, 41);
+
+        // 5 Bike Catalog Selector Tabs
+        BIKE_CATALOG.forEach((bike, idx) => {
+            const cardW = 142;
+            const cardH = 72;
+            const cardX = 28 + idx * 150;
+            const cardY = 72;
+            const selected = idx === state.shopSelectedIndex;
+            const owned = state.career.ownedBikeIds.includes(bike.id);
+            const equipped = state.career.equippedBikeId === bike.id;
+
+            ctx.fillStyle = selected ? '#233046' : '#121822';
+            ctx.fillRect(cardX, cardY, cardW, cardH);
+            ctx.strokeStyle = selected ? '#FFD54F' : equipped ? '#69F0AE' : '#455A64';
+            ctx.lineWidth = selected ? 2.5 : 1.5;
+            ctx.strokeRect(cardX, cardY, cardW, cardH);
+
+            ctx.textAlign = 'center';
+            ctx.fillStyle = selected ? '#FFD54F' : '#FFFFFF';
+            ctx.font = 'bold 12px monospace';
+            ctx.fillText(bike.name, cardX + cardW / 2, cardY + 26);
+
+            ctx.fillStyle = '#90A4AE';
+            ctx.font = '10px monospace';
+            ctx.fillText(`${bike.topSpeedMph} MPH`, cardX + cardW / 2, cardY + 44);
+
+            ctx.font = 'bold 11px monospace';
+            if (equipped) {
+                ctx.fillStyle = '#69F0AE';
+                ctx.fillText('★ EQUIPPED', cardX + cardW / 2, cardY + 62);
+            } else if (owned) {
+                ctx.fillStyle = '#4FC3F7';
+                ctx.fillText('OWNED', cardX + cardW / 2, cardY + 62);
+            } else {
+                ctx.fillStyle = state.career.cash >= bike.price ? '#FFD54F' : '#EF5350';
+                ctx.fillText(`$${bike.price.toLocaleString()}`, cardX + cardW / 2, cardY + 62);
+            }
+        });
+
+        // Main Showroom Panel
+        const spec = BIKE_CATALOG[state.shopSelectedIndex] || BIKE_CATALOG[0];
+        const owned = state.career.ownedBikeIds.includes(spec.id);
+        const equipped = state.career.equippedBikeId === spec.id;
+        const canAfford = state.career.cash >= spec.price;
+
+        ctx.fillStyle = '#111722';
+        ctx.fillRect(28, 158, this.width - 56, 314);
+        ctx.strokeStyle = '#546E7A';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(28, 158, this.width - 56, 314);
+
+        // Left Showroom Spotlight Pedestal
+        ctx.fillStyle = '#0B1018';
+        ctx.fillRect(46, 176, 268, 276);
+        ctx.strokeStyle = '#37474F';
+        ctx.strokeRect(46, 176, 268, 276);
+
+        // Glowing floor ellipse
+        ctx.fillStyle = 'rgba(255, 213, 79, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(180, 380, 96, 24, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const bikeSet = Assets.playerBikes[spec.paletteIndex] || Assets.player;
+        const frame = bikeSet.idle[Math.floor(state.animTime * 8) % 2];
+        const previewScale = 1.48;
+        const pw = frame.width * previewScale;
+        const ph = frame.height * previewScale;
+        ctx.drawImage(frame, 180 - pw / 2, 386 - ph, pw, ph);
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#B0BEC5';
+        ctx.font = '11px monospace';
+        this.wrapText(spec.tagline, 180, 410, 236, 14);
+
+        // Right Specs & Stat Bars
+        const sx = 338;
+        const sw = 404;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#FFD54F';
+        ctx.font = 'bold 26px monospace';
+        ctx.fillText(spec.name, sx, 206);
+
+        ctx.fillStyle = owned ? '#69F0AE' : canAfford ? '#FFD54F' : '#EF5350';
+        ctx.font = 'bold 16px monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText(
+            equipped ? 'EQUIPPED' : owned ? 'IN GARAGE' : `$${spec.price.toLocaleString()}`,
+            sx + sw,
+            204
+        );
+
+        const drawStatBar = (label: string, valueText: string, ratio: number, y: number, color: string) => {
+            ctx.textAlign = 'left';
+            ctx.fillStyle = '#CFD8DC';
+            ctx.font = 'bold 12px monospace';
+            ctx.fillText(label, sx, y);
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillText(valueText, sx + sw, y);
+
+            ctx.fillStyle = '#263238';
+            ctx.fillRect(sx, y + 6, sw, 11);
+            ctx.fillStyle = color;
+            ctx.fillRect(sx, y + 6, sw * Math.max(0.05, Math.min(1, ratio)), 11);
+            ctx.strokeStyle = '#546E7A';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(sx, y + 6, sw, 11);
+        };
+
+        drawStatBar('TOP SPEED', `${spec.topSpeedMph} MPH`, (spec.topSpeedMph - 110) / 80, 238, '#FFCA28');
+        drawStatBar('ACCELERATION', `${Math.round(spec.accelMult * 100)}%`, (spec.accelMult - 0.7) / 0.75, 272, '#FF7043');
+        drawStatBar('HANDLING', `${Math.round(spec.handlingMult * 100)}%`, (spec.handlingMult - 0.8) / 0.48, 306, '#29B6F6');
+        drawStatBar('BIKE ARMOR', `${spec.maxArmor} HP`, spec.maxArmor / 175, 340, '#66BB6A');
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#80DEEA';
+        ctx.font = 'bold 12px monospace';
+        const nosStr = spec.nitroCharges > 0 ? `${'●'.repeat(spec.nitroCharges)} (${spec.nitroCharges}x SHIFT)` : 'NONE';
+        ctx.fillText(`NITRO BOOST: ${nosStr}`, sx, 378);
+
+        ctx.fillStyle = '#90A4AE';
+        ctx.font = '11px monospace';
+        ctx.fillText(`REPAIR BILL: $${spec.repairCost}   •   BAIL FINE: $${spec.bailCost}`, sx, 398);
+
+        // Action Button (BUY / EQUIP / EQUIPPED)
+        const btnX = sx;
+        const btnY = 412;
+        const btnW = sw;
+        const btnH = 42;
+        let btnBg = '#37474F';
+        let btnText = 'CURRENTLY EQUIPPED';
+        if (equipped) {
+            btnBg = '#1B5E20';
+            btnText = '★ CURRENTLY EQUIPPED ★';
+        } else if (owned) {
+            btnBg = '#1565C0';
+            btnText = 'PRESS ENTER / CLICK TO EQUIP';
+        } else if (canAfford) {
+            btnBg = '#E65100';
+            btnText = `BUY & EQUIP FOR $${spec.price.toLocaleString()}`;
+        } else {
+            btnBg = '#4E1D1D';
+            btnText = `NEED $${(spec.price - state.career.cash).toLocaleString()} MORE CASH`;
+        }
+
+        ctx.fillStyle = btnBg;
+        ctx.fillRect(btnX, btnY, btnW, btnH);
+        ctx.strokeStyle = '#FFD54F';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(btnX, btnY, btnW, btnH);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 15px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(btnText, btnX + btnW / 2, btnY + 26);
+
+        // Feedback Toast & Career Stats Footer
+        if (state.shopMessage) {
+            ctx.fillStyle = '#FFD54F';
+            ctx.font = 'bold 15px monospace';
+            ctx.fillText(state.shopMessage, this.width / 2, 504);
+        }
+
+        ctx.fillStyle = '#B0BEC5';
         ctx.font = '12px monospace';
-        ctx.fillText('P / ESC: Pause  •  R: Restart  •  M: Mute Audio', this.width / 2, 568);
+        ctx.fillText(
+            `CAREER STATS — WINS: ${state.career.totalWins}   •   KNOCKDOWNS: ${state.career.totalKnockdowns}   •   BIKES: ${state.career.ownedBikeIds.length}/${BIKE_CATALOG.length}`,
+            this.width / 2,
+            536
+        );
+        ctx.fillStyle = '#78909C';
+        ctx.font = '11px monospace';
+        ctx.fillText('← / → : Browse Bikes   •   ENTER : Buy / Equip   •   B / ESC : Stage Select   •   0 : Reset Career Save', this.width / 2, 566);
+
         ctx.restore();
     }
 
@@ -1186,30 +1548,30 @@ export class Renderer {
 
         ctx.fillStyle = '#FFFFFF';
         ctx.font = 'bold 16px monospace';
-        ctx.fillText('P / ESC : Resume   •   R : Restart   •   T : Title Screen', this.width / 2, 255);
+        ctx.fillText('P / ESC : Resume   •   R : Restart   •   T : Stage Select', this.width / 2, 255);
         ctx.restore();
     }
 
     private drawEndOverlay(player: Player, state: RenderState) {
         const ctx = this.ctx;
         ctx.save();
-        ctx.fillStyle = 'rgba(8, 10, 16, 0.82)';
+        ctx.fillStyle = 'rgba(8, 10, 16, 0.84)';
         ctx.fillRect(0, 0, this.width, VIEWPORT_HEIGHT);
 
-        const boxX = 140;
-        const boxY = 74;
-        const boxW = this.width - 280;
-        const boxH = 342;
+        const boxX = 112;
+        const boxY = 34;
+        const boxW = this.width - 224;
+        const boxH = 428;
         ctx.fillStyle = '#141923';
         ctx.fillRect(boxX, boxY, boxW, boxH);
 
         let heading = 'RACE FINISHED!';
-        let sub = state.raceRank <= 3 ? 'QUALIFIED! PODIUM FINISH!' : 'KEEP RIDING TO REACH TOP 3!';
+        let sub = state.raceRank <= 3 ? '★ QUALIFIED! PODIUM FINISH! ★' : 'FINISH TOP 3 TO QUALIFY ON THIS STAGE';
         let accent = state.raceRank <= 3 ? '#FFD54F' : '#4FC3F7';
 
         if (state.mode === 'BUSTED') {
             heading = 'BUSTED!';
-            sub = 'OFFICER O\'LEARY ARRESTED YOU AFTER A WIPEOUT!';
+            sub = "OFFICER O'LEARY ARRESTED YOU AFTER A WIPEOUT!";
             accent = '#FF5252';
         } else if (state.mode === 'WRECKED') {
             heading = 'BIKE WRECKED!';
@@ -1223,41 +1585,88 @@ export class Renderer {
 
         ctx.textAlign = 'center';
         ctx.fillStyle = accent;
-        ctx.font = 'bold 46px monospace';
-        ctx.fillText(heading, this.width / 2, boxY + 62);
+        ctx.font = 'bold 42px monospace';
+        ctx.fillText(heading, this.width / 2, boxY + 52);
 
         ctx.fillStyle = '#ECEFF1';
-        ctx.font = 'bold 14px monospace';
-        ctx.fillText(sub, this.width / 2, boxY + 94);
+        ctx.font = 'bold 13px monospace';
+        ctx.fillText(sub, this.width / 2, boxY + 78);
 
         const mins = Math.floor(state.raceTime / 60);
         const secs = Math.floor(state.raceTime % 60);
         const tenths = Math.floor((state.raceTime * 10) % 10);
         const timeStr = `${mins}:${secs < 10 ? '0' : ''}${secs}.${tenths}`;
 
-        const rows = [
-            ['TRACK', state.track.name],
-            ['POSITION', `${state.raceRank} / ${state.totalRacers}`],
-            ['RACE TIME', timeStr],
-            ['TOP SPEED', `${player.topSpeedMph} MPH`],
-            ['RIVAL KNOCKDOWNS', `${player.knockdowns}`]
+        const rows: Array<[string, string, string]> = [
+            ['STAGE', state.track.name, '#FFFFFF'],
+            ['POSITION', `${state.raceRank} / ${state.totalRacers}`, state.raceRank <= 3 ? '#FFD54F' : '#FFFFFF'],
+            ['RACE TIME', timeStr, '#FFFFFF'],
+            ['TOP SPEED', `${player.topSpeedMph} MPH`, '#80DEEA'],
+            ['RIVAL KNOCKDOWNS', `${player.knockdowns}`, '#FFAB40']
         ];
 
-        ctx.font = 'bold 16px monospace';
-        rows.forEach(([k, v], i) => {
-            const ry = boxY + 142 + i * 28;
+        ctx.font = 'bold 14px monospace';
+        rows.forEach(([k, v, col], i) => {
+            const ry = boxY + 114 + i * 24;
             ctx.textAlign = 'left';
             ctx.fillStyle = '#90A4AE';
-            ctx.fillText(k, boxX + 54, ry);
+            ctx.fillText(k, boxX + 44, ry);
             ctx.textAlign = 'right';
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillText(v, boxX + boxW - 54, ry);
+            ctx.fillStyle = col;
+            ctx.fillText(v, boxX + boxW - 44, ry);
         });
+
+        // Financial Career Payout Ledger
+        if (state.payout) {
+            const p = state.payout;
+            const ly = boxY + 244;
+            ctx.fillStyle = '#0D121A';
+            ctx.fillRect(boxX + 34, ly, boxW - 68, 118);
+            ctx.strokeStyle = '#37474F';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(boxX + 34, ly, boxW - 68, 118);
+
+            const ledger: Array<[string, string, string]> = [];
+            if (p.racePrize > 0) ledger.push(['RACE PRIZE PURSE', `+$${p.racePrize.toLocaleString()}`, '#69F0AE']);
+            if (p.knockdownBonus > 0) ledger.push(['KNOCKDOWN BONUS', `+$${p.knockdownBonus.toLocaleString()}`, '#69F0AE']);
+            if (p.fineLabel) {
+                ledger.push([
+                    p.fineLabel,
+                    p.fineAmount > 0 ? `-$${p.fineAmount.toLocaleString()}` : '$0',
+                    '#FF5252'
+                ]);
+            }
+            if (ledger.length === 0) {
+                ledger.push(['RACE EARNINGS', '$0', '#B0BEC5']);
+            }
+
+            ctx.font = 'bold 13px monospace';
+            ledger.forEach(([k, v, col], idx) => {
+                const ry = ly + 24 + idx * 22;
+                ctx.textAlign = 'left';
+                ctx.fillStyle = '#CFD8DC';
+                ctx.fillText(k, boxX + 50, ry);
+                ctx.textAlign = 'right';
+                ctx.fillStyle = col;
+                ctx.fillText(v, boxX + boxW - 50, ry);
+            });
+
+            ctx.fillStyle = '#37474F';
+            ctx.fillRect(boxX + 48, ly + 82, boxW - 96, 1);
+
+            ctx.font = 'bold 15px monospace';
+            ctx.textAlign = 'left';
+            ctx.fillStyle = '#FFD54F';
+            ctx.fillText('TOTAL CAREER CASH', boxX + 50, ly + 105);
+            ctx.textAlign = 'right';
+            ctx.fillStyle = '#69F0AE';
+            ctx.fillText(`$${p.newCash.toLocaleString()}`, boxX + boxW - 50, ly + 105);
+        }
 
         ctx.textAlign = 'center';
         ctx.fillStyle = '#FFD54F';
-        ctx.font = 'bold 16px monospace';
-        ctx.fillText('ENTER / R : RACE AGAIN     •     T : CHANGE TRACK', this.width / 2, boxY + 312);
+        ctx.font = 'bold 14px monospace';
+        ctx.fillText('ENTER / R : RACE AGAIN   •   B : BIKE SHOP   •   T : STAGES', this.width / 2, boxY + 402);
 
         ctx.restore();
     }

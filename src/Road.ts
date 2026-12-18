@@ -219,7 +219,10 @@ export class Road {
         }
 
         // Deterministic PRNG per track so layout is reproducible and fair
-        let seed = this.track.id === 'pacific-coast' ? 4219 : 8847;
+        let seed = 1000;
+        for (let i = 0; i < this.track.id.length; i++) {
+            seed = (seed * 31 + this.track.id.charCodeAt(i)) % 2147483647;
+        }
         const rand = () => {
             seed = (seed * 16807) % 2147483647;
             return (seed - 1) / 2147483646;
@@ -227,12 +230,20 @@ export class Road {
 
         const primaryTree = this.track.primaryTree;
         const secondaryProp = this.track.secondaryProp;
+        const farBgProp =
+            primaryTree === SpriteType.CACTUS
+                ? SpriteType.CACTUS
+                : primaryTree === SpriteType.REDWOOD
+                  ? SpriteType.REDWOOD
+                  : primaryTree === SpriteType.CYPRESS
+                    ? SpriteType.CYPRESS
+                    : SpriteType.TREE;
 
         for (let n = 8; n < this.segments.length - 10; n++) {
             const seg = this.segments[n];
             const curve = seg.curve;
 
-            // Dense roadside trees for classic speed sensation
+            // Dense roadside trees/cacti for classic speed sensation
             if (n % 3 === 0) {
                 const side = n % 6 === 0 ? 1 : -1;
                 seg.sprites.push({
@@ -240,10 +251,10 @@ export class Road {
                     offset: side * (1.55 + rand() * 2.1),
                     collidable: true
                 });
-                // Far background trees for extra lush depth
+                // Far background vegetation for extra depth
                 if (rand() > 0.35) {
                     seg.sprites.push({
-                        type: SpriteType.TREE,
+                        type: farBgProp,
                         offset: -side * (2.6 + rand() * 2.8),
                         collidable: false
                     });

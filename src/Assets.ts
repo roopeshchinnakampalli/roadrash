@@ -41,6 +41,55 @@ export const PLAYER_PALETTE: RiderPalette = {
     pants: '#23305E'
 };
 
+export const PLAYER_BIKE_PALETTES: RiderPalette[] = [
+    // 0: Shuriken 400 (Classic Red)
+    PLAYER_PALETTE,
+    // 1: Panda 600 (Cobalt Blue & White)
+    {
+        jacket: '#D92626',
+        jacketDark: '#8F1515',
+        jacketHighlight: '#FF5C5C',
+        bike: '#1976D2',
+        bikeAccent: '#FFFFFF',
+        helmet: '#FFFFFF',
+        helmetStripe: '#1976D2',
+        pants: '#1C2847'
+    },
+    // 2: Banzai 750 (Racing Emerald & Gold)
+    {
+        jacket: '#1F9D45',
+        jacketDark: '#105A26',
+        jacketHighlight: '#52D479',
+        bike: '#00894B',
+        bikeAccent: '#FFD54F',
+        helmet: '#F5F5F5',
+        helmetStripe: '#00894B',
+        pants: '#1C2230'
+    },
+    // 3: Diablo 1000 (Sunset Yellow & Carbon)
+    {
+        jacket: '#212121',
+        jacketDark: '#0D0D0D',
+        jacketHighlight: '#545454',
+        bike: '#F9A825',
+        bikeAccent: '#111111',
+        helmet: '#FDD835',
+        helmetStripe: '#111111',
+        pants: '#1A237E'
+    },
+    // 4: Wild Thing 2000 (Midnight Purple & Gold Prototype)
+    {
+        jacket: '#4A148C',
+        jacketDark: '#26084D',
+        jacketHighlight: '#9C4DCC',
+        bike: '#311B92',
+        bikeAccent: '#FFD740',
+        helmet: '#14141A',
+        helmetStripe: '#FFD740',
+        pants: '#14141A'
+    }
+];
+
 export const RIVAL_PALETTES: RiderPalette[] = [
     {
         jacket: '#2160D0',
@@ -126,6 +175,9 @@ export class Assets {
 
     public static tree: HTMLCanvasElement;
     public static palm: HTMLCanvasElement;
+    public static redwood: HTMLCanvasElement;
+    public static cypress: HTMLCanvasElement;
+    public static cactus: HTMLCanvasElement;
     public static sign: HTMLCanvasElement;
     public static signLeft: HTMLCanvasElement;
     public static signRight: HTMLCanvasElement;
@@ -137,6 +189,7 @@ export class Assets {
     public static finishBanner: HTMLCanvasElement;
 
     public static player: RiderSpriteSet;
+    public static playerBikes: RiderSpriteSet[] = [];
     public static rivals: RiderSpriteSet[] = [];
     public static police: [RiderSpriteSet, RiderSpriteSet]; // Red flash, Blue flash
 
@@ -152,6 +205,9 @@ export class Assets {
 
             this.tree = this.generatePineTree();
             this.palm = this.generatePalmTree();
+            this.redwood = this.generateRedwoodTree();
+            this.cypress = this.generateCypressTree();
+            this.cactus = this.generateCactus();
             this.pole = this.generatePole();
             this.bush = this.generateBush();
             this.rock = this.generateRock();
@@ -166,7 +222,8 @@ export class Assets {
             this.startBanner = this.generateGantryBanner('START', '#D32F2F');
             this.finishBanner = this.generateGantryBanner('FINISH', '#111111');
 
-            this.player = this.generateRiderSet(PLAYER_PALETTE, 0);
+            this.playerBikes = PLAYER_BIKE_PALETTES.map((p) => this.generateRiderSet(p, 0));
+            this.player = this.playerBikes[0];
             this.rivals = RIVAL_PALETTES.map((p) => this.generateRiderSet(p, 0));
             this.police = [
                 this.generateRiderSet(POLICE_PALETTE, 1),
@@ -187,6 +244,12 @@ export class Assets {
 
         if (track) {
             this.buildTrackBackgrounds(track);
+        }
+    }
+
+    public static setPlayerBikePalette(index: number) {
+        if (this.playerBikes.length > 0) {
+            this.player = this.playerBikes[Math.max(0, Math.min(this.playerBikes.length - 1, index))];
         }
     }
 
@@ -298,9 +361,55 @@ export class Assets {
         const p = track.palette;
         const horizonY = 260;
 
-        // Seamless periodic mountain silhouette (exact 2*PI multiple across 1024px)
+        if (p.horizonStyle === 'mesa') {
+            // Iconic Mojave flat-top red-rock mesas wrapping seamlessly across 1024px
+            const mesas = [
+                { x: 40, w: 190, h: 78 },
+                { x: 290, w: 120, h: 52 },
+                { x: 470, w: 230, h: 92 },
+                { x: 770, w: 160, h: 66 },
+                { x: 960, w: 110, h: 56 }
+            ];
+            for (const m of mesas) {
+                for (const wrap of [0, -width, width]) {
+                    const mx = m.x + wrap;
+                    const topY = horizonY - m.h;
+                    ctx.fillStyle = p.farHillColor;
+                    ctx.beginPath();
+                    ctx.moveTo(mx - 28, height);
+                    ctx.lineTo(mx, topY);
+                    ctx.lineTo(mx + m.w, topY);
+                    ctx.lineTo(mx + m.w + 28, height);
+                    ctx.closePath();
+                    ctx.fill();
+
+                    // Sunlit sandstone top rim + horizontal canyon strata
+                    ctx.fillStyle = p.farHillHighlight;
+                    ctx.fillRect(mx, topY, m.w, 8);
+                    ctx.fillStyle = 'rgba(255, 195, 130, 0.25)';
+                    ctx.fillRect(mx - 6, topY + 22, m.w + 12, 4);
+                    ctx.fillRect(mx - 12, topY + 40, m.w + 24, 5);
+                }
+            }
+            return canvas;
+        }
+
+        // Seamless periodic mountain/ridge silhouette (exact 2*PI multiple across 1024px)
         const ridgeY = (x: number) => {
             const t = (x / width) * Math.PI * 2;
+            if (p.horizonStyle === 'vineyard') {
+                // Smooth rolling Napa hills
+                const wave = Math.sin(t * 2) * 26 + Math.sin(t * 4 + 1.2) * 14 + Math.cos(t * 7) * 5;
+                return Math.round(horizonY - 52 - wave);
+            }
+            if (p.horizonStyle === 'forest') {
+                // Tall jagged redwood ridge
+                const wave =
+                    Math.sin(t * 3) * 32 +
+                    Math.sin(t * 7 + 0.8) * 18 +
+                    Math.abs(Math.sin(t * 26)) * 12;
+                return Math.round(horizonY - 64 - wave);
+            }
             const wave =
                 Math.sin(t * 2) * 38 +
                 Math.sin(t * 5 + 1.1) * 22 +
@@ -321,12 +430,16 @@ export class Assets {
 
         // Highlight / snowcaps along high peaks
         ctx.fillStyle = p.farHillHighlight;
-        ctx.beginPath();
         for (let x = 0; x <= width; x += 4) {
             const y = ridgeY(x);
-            const capThreshold = p.waterColor ? horizonY - 82 : horizonY - 76;
+            const capThreshold =
+                p.horizonStyle === 'snow'
+                    ? horizonY - 72
+                    : p.horizonStyle === 'vineyard'
+                      ? horizonY - 58
+                      : horizonY - 82;
             if (y < capThreshold) {
-                ctx.fillRect(x, y, 4, Math.min(18, capThreshold - y + 4));
+                ctx.fillRect(x, y, 4, Math.min(20, capThreshold - y + 5));
             }
         }
 
@@ -489,6 +602,145 @@ export class Assets {
             ctx.quadraticCurveTo(crownX + f.dx * 0.55, crownY + f.cy - 2, crownX + f.dx * 0.92, crownY + f.dy - 2);
             ctx.stroke();
         }
+
+        return canvas;
+    }
+
+    private static generateRedwoodTree(): HTMLCanvasElement {
+        const { canvas, ctx } = this.createContext(144, 210);
+
+        // Ground shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        ctx.beginPath();
+        ctx.ellipse(72, 202, 38, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Massive reddish-brown fluted sequoia trunk
+        ctx.fillStyle = '#5D291C';
+        ctx.fillRect(54, 72, 36, 130);
+        ctx.fillStyle = '#7E3926';
+        ctx.fillRect(58, 72, 12, 130);
+        ctx.fillStyle = '#3E1A11';
+        ctx.fillRect(78, 72, 10, 130);
+        // Vertical bark ridges
+        ctx.fillStyle = '#4A2015';
+        for (let bx = 62; bx <= 84; bx += 7) {
+            ctx.fillRect(bx, 76, 2, 124);
+        }
+
+        // High dense deep-emerald redwood canopy tiers
+        const tiers = [
+            { topY: 6, baseY: 56, halfW: 38 },
+            { topY: 32, baseY: 84, halfW: 52 },
+            { topY: 60, baseY: 112, halfW: 62 }
+        ];
+        for (const t of tiers) {
+            ctx.fillStyle = '#0E3A20';
+            ctx.beginPath();
+            ctx.moveTo(72, t.topY);
+            ctx.lineTo(72 + t.halfW, t.baseY);
+            ctx.lineTo(72 - t.halfW, t.baseY);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = '#1C5B33';
+            ctx.beginPath();
+            ctx.moveTo(72, t.topY);
+            ctx.lineTo(72 + t.halfW * 0.12, t.baseY);
+            ctx.lineTo(72 - t.halfW, t.baseY);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = '#2E7D46';
+            ctx.beginPath();
+            ctx.moveTo(72, t.topY);
+            ctx.lineTo(72 - t.halfW * 0.2, t.baseY - 4);
+            ctx.lineTo(72 - t.halfW * 0.72, t.baseY - 2);
+            ctx.closePath();
+            ctx.fill();
+        }
+        return canvas;
+    }
+
+    private static generateCypressTree(): HTMLCanvasElement {
+        const { canvas, ctx } = this.createContext(96, 180);
+
+        // Ground shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.26)';
+        ctx.beginPath();
+        ctx.ellipse(48, 174, 22, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Trunk
+        ctx.fillStyle = '#5D4037';
+        ctx.fillRect(43, 146, 10, 28);
+
+        // Tall slender Italian/Napa cypress flame silhouette
+        ctx.fillStyle = '#1E4A24';
+        ctx.beginPath();
+        ctx.moveTo(48, 10);
+        ctx.quadraticCurveTo(72, 68, 66, 150);
+        ctx.lineTo(30, 150);
+        ctx.quadraticCurveTo(24, 68, 48, 10);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm sunset-lit left side
+        ctx.fillStyle = '#3B7532';
+        ctx.beginPath();
+        ctx.moveTo(48, 10);
+        ctx.quadraticCurveTo(50, 72, 48, 150);
+        ctx.lineTo(30, 150);
+        ctx.quadraticCurveTo(24, 68, 48, 10);
+        ctx.closePath();
+        ctx.fill();
+
+        // Golden rim highlight
+        ctx.fillStyle = '#6C9E42';
+        ctx.fillRect(36, 48, 5, 86);
+        return canvas;
+    }
+
+    private static generateCactus(): HTMLCanvasElement {
+        const { canvas, ctx } = this.createContext(112, 160);
+
+        // Ground shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.beginPath();
+        ctx.ellipse(56, 154, 28, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Main saguaro column
+        ctx.fillStyle = '#2E6B30';
+        ctx.fillRect(45, 24, 22, 130);
+        ctx.beginPath();
+        ctx.arc(56, 24, 11, Math.PI, 0);
+        ctx.fill();
+
+        // Left arm
+        ctx.fillRect(20, 62, 26, 15);
+        ctx.fillRect(20, 38, 15, 36);
+        ctx.beginPath();
+        ctx.arc(27.5, 38, 7.5, Math.PI, 0);
+        ctx.fill();
+
+        // Right arm (slightly lower)
+        ctx.fillRect(66, 78, 26, 15);
+        ctx.fillRect(77, 50, 15, 40);
+        ctx.beginPath();
+        ctx.arc(84.5, 50, 7.5, Math.PI, 0);
+        ctx.fill();
+
+        // Sunlit left highlights & vertical ribs
+        ctx.fillStyle = '#4C9A46';
+        ctx.fillRect(47, 24, 6, 128);
+        ctx.fillRect(22, 38, 5, 34);
+        ctx.fillRect(79, 50, 5, 38);
+
+        ctx.fillStyle = '#1E4A20';
+        ctx.fillRect(60, 26, 3, 126);
+        ctx.fillRect(30, 42, 2, 28);
+        ctx.fillRect(88, 54, 2, 32);
 
         return canvas;
     }

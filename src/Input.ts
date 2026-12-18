@@ -92,4 +92,8 @@ export class Input {
     public isKickPressed(): boolean {
         return this.wasJustPressed('s') || this.wasJustPressed('x');
     }
+
+    public isNitroPressed(): boolean {
+        return this.wasJustPressed('Shift') || this.wasJustPressed('n');
+    }
 }

@@ -1,5 +1,6 @@
 import { Input } from './Input';
 import { MAX_SPEED_WORLD, WORLD_TO_MPH, WeaponType } from './Constants';
+import { BikeSpec, BIKE_CATALOG } from './Career';
 
 export enum PlayerState {
     Cruising = 'Cruising',
@@ -17,6 +18,8 @@ export class Player {
     public vy: number = 0;
     public speed: number = 0;
     public maxSpeed: number = MAX_SPEED_WORLD;
+    public accelMult: number = 1.0;
+    public handlingMult: number = 1.0;
     public state: PlayerState = PlayerState.Cruising;
     public lean: number = 0; // -1..1
     public normalizedWidth: number = 0.16;
@@ -26,6 +29,11 @@ export class Player {
     public maxStamina: number = 100;
     public bikeHealth: number = 100;
     public maxBikeHealth: number = 100;
+
+    // Nitro Boost
+    public nitroCharges: number = 0;
+    public maxNitroCharges: number = 0;
+    public nitroTimer: number = 0;
 
     // Combat state
     public weapon: WeaponType = 'none';
@@ -52,20 +60,27 @@ export class Player {
     private prevSlope: number = 0;
     private attackCooldown: number = 0;
 
-    constructor() {
-        this.reset();
+    constructor(bike: BikeSpec = BIKE_CATALOG[0]) {
+        this.reset(bike);
     }
 
-    public reset() {
+    public reset(bike: BikeSpec = BIKE_CATALOG[0]) {
         this.x = 0.25;
         this.z = 0;
         this.y = 0;
         this.vy = 0;
         this.speed = 0;
+        this.maxSpeed = bike.maxSpeedWorld;
+        this.accelMult = bike.accelMult;
+        this.handlingMult = bike.handlingMult;
         this.state = PlayerState.Cruising;
         this.lean = 0;
         this.stamina = this.maxStamina;
-        this.bikeHealth = this.maxBikeHealth;
+        this.maxBikeHealth = bike.maxArmor;
+        this.bikeHealth = bike.maxArmor;
+        this.maxNitroCharges = bike.nitroCharges;
+        this.nitroCharges = bike.nitroCharges;
+        this.nitroTimer = 0;
         this.weapon = 'none';
         this.attackSide = 1;
         this.attackHitRegistered = false;
@@ -101,19 +116,21 @@ export class Player {
         currentSlope: number,
         nearestRivalSide: -1 | 1 | 0,
         allowControl: boolean
-    ): { landed: boolean; jumped: boolean; startedAttack: 'punch' | 'kick' | null } {
+    ): { landed: boolean; jumped: boolean; startedAttack: 'punch' | 'kick' | null; triggeredNitro: boolean } {
         let landed = false;
         let jumped = false;
         let startedAttack: 'punch' | 'kick' | null = null;
+        let triggeredNitro = false;
 
         if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
         if (this.invulnerableTimer > 0) this.invulnerableTimer = Math.max(0, this.invulnerableTimer - dt);
         if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+        if (this.nitroTimer > 0) this.nitroTimer = Math.max(0, this.nitroTimer - dt);
 
         if (this.state === PlayerState.Busted) {
             this.speed = Math.max(0, this.speed - dt * 6000);
             this.updateEngineTelemetry();
-            return { landed, jumped, startedAttack };
+            return { landed, jumped, startedAttack, triggeredNitro };
         }
 
         if (this.state === PlayerState.WipeOut) {
@@ -129,7 +146,7 @@ export class Player {
                 this.runnerX = this.bikeDownX + (this.bikeDownX >= 0 ? 0.55 : -0.55);
             }
             this.updateEngineTelemetry();
-            return { landed, jumped, startedAttack };
+            return { landed, jumped, startedAttack, triggeredNitro };
         }
 
         if (this.state === PlayerState.RunningBack) {
@@ -145,7 +162,7 @@ export class Player {
                 this.invulnerableTimer = 1.6;
             }
             this.updateEngineTelemetry();
-            return { landed, jumped, startedAttack };
+            return { landed, jumped, startedAttack, triggeredNitro };
         }
 
         // Combat timer update
@@ -160,9 +177,17 @@ export class Player {
         const speedRatio = this.speed / this.maxSpeed;
 
         if (allowControl) {
-            // Steering (scales smoothly with speed, softer in mid-air)
+            // Nitro Boost ignition!
+            if (input.isNitroPressed() && this.nitroCharges > 0 && this.nitroTimer <= 0 && !this.isAirborne) {
+                this.nitroCharges--;
+                this.nitroTimer = 2.2;
+                triggeredNitro = true;
+            }
+
+            // Steering (scales smoothly with speed & bike handling)
             const airControl = this.isAirborne ? 0.25 : 1.0;
-            const steerBase = 1.65 * (0.35 + 0.65 * Math.min(1, speedRatio * 1.4)) * airControl;
+            const steerBase =
+                1.65 * this.handlingMult * (0.35 + 0.65 * Math.min(1, speedRatio * 1.4)) * airControl;
 
             if (input.isSteeringLeft()) {
                 this.x -= dt * steerBase;
@@ -200,12 +225,14 @@ export class Player {
                 }
             }
 
-            // Acceleration / Braking with torque curve across gears
-            if (input.isAccelerating()) {
+            // Acceleration / Braking with bike torque + Nitro thrust
+            if (this.nitroTimer > 0) {
+                this.speed += dt * 7600 * this.accelMult;
+            } else if (input.isAccelerating()) {
                 const torqueFactor = 1.25 - speedRatio * 0.58;
-                this.speed += dt * 4300 * torqueFactor;
+                this.speed += dt * 4300 * this.accelMult * torqueFactor;
             } else if (input.isBraking()) {
-                this.speed -= dt * 7600;
+                this.speed -= dt * 7800 * this.handlingMult;
             } else {
                 this.speed -= dt * 1550; // Engine braking & drag
             }
@@ -215,9 +242,9 @@ export class Player {
             this.lean *= 0.9;
         }
 
-        // Centrifugal pull on curves
+        // Centrifugal pull on curves (mitigated slightly by better bike handling)
         if (!this.isAirborne && speedRatio > 0.12) {
-            this.x -= dt * speedRatio * speedRatio * currentCurve * 0.62;
+            this.x -= dt * speedRatio * speedRatio * currentCurve * (0.64 / this.handlingMult);
         }
 
         // Off-road drag
@@ -233,7 +260,12 @@ export class Player {
             this.speed -= currentSlope * dt * 220;
         }
 
-        this.speed = Math.max(0, Math.min(this.maxSpeed, this.speed));
+        const effectiveCap = this.nitroTimer > 0 ? this.maxSpeed * 1.18 : this.maxSpeed;
+        if (this.speed > effectiveCap) {
+            // Gentle overspeed bleed-off after Nitro ends
+            this.speed = Math.max(effectiveCap, this.speed - dt * 2800);
+        }
+        this.speed = Math.max(0, this.speed);
         this.x = Math.max(-1.85, Math.min(1.85, this.x));
 
         // Crest Jump / Airborne physics!
@@ -266,7 +298,7 @@ export class Player {
         }
 
         this.updateEngineTelemetry();
-        return { landed, jumped, startedAttack };
+        return { landed, jumped, startedAttack, triggeredNitro };
     }
 
     private updateEngineTelemetry() {

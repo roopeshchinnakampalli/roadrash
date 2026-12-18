@@ -55,7 +55,7 @@ export class Opponent {
     private preferredLane: number;
     private laneShiftTimer: number = 2;
 
-    constructor(profile: RivalProfile, x: number, z: number) {
+    constructor(profile: RivalProfile, x: number, z: number, speedMult: number = 1.0) {
         this.name = profile.name;
         this.colorIndex = profile.colorIndex;
         this.baseSkill = profile.skill;
@@ -63,7 +63,7 @@ export class Opponent {
         this.weapon = profile.weapon;
         this.x = x;
         this.z = z;
-        this.maxSpeed = MAX_SPEED_WORLD * profile.skill;
+        this.maxSpeed = MAX_SPEED_WORLD * profile.skill * speedMult;
         this.speed = 0;
         this.preferredLane = x;
     }

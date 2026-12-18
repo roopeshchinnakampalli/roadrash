@@ -1,6 +1,9 @@
 export enum SpriteType {
     TREE = 'TREE',
     PALM = 'PALM',
+    REDWOOD = 'REDWOOD',
+    CYPRESS = 'CYPRESS',
+    CACTUS = 'CACTUS',
     SIGN = 'SIGN',
     SIGN_LEFT = 'SIGN_LEFT',
     SIGN_RIGHT = 'SIGN_RIGHT',

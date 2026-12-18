@@ -232,6 +232,16 @@ export class AudioEngine {
         this.playTone(620, 0.05, 'square', 0.12, 0);
     }
 
+    public playNitro() {
+        this.playNoiseBurst(0.35, 0.25, 1600);
+        this.playTone(180, 0.3, 'sawtooth', 0.2, 0, 520);
+    }
+
+    public playPurchase() {
+        this.playTone(587.33, 0.09, 'square', 0.18, 0);
+        this.playTone(880, 0.16, 'square', 0.22, 0.08);
+    }
+
     private playTone(
         freq: number,
         duration: number,
