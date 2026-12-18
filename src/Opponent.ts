@@ -1,5 +1,4 @@
-import { Player, PlayerState } from './Player';
-import { SEGMENT_LENGTH, STEP } from './Constants';
+import { MAX_SPEED_WORLD, WeaponType } from './Constants';
 
 export enum OpponentState {
     Cruising = 'Cruising',
@@ -8,136 +7,183 @@ export enum OpponentState {
     WipeOut = 'WipeOut'
 }
 
-export class Opponent {
-    public x: number = 0; // Normalized -1 to 1 (0 is center)
-    public z: number = 0; // Absolute track Z position
-    public speed: number = 0;
-    public maxSpeed: number = 0;
-    public state: OpponentState = OpponentState.Cruising;
-    public lean: number = 0; // -1 to 1
-    public width: number = 0.5; // Visual width
-    public normalizedWidth: number = 0.05;
-    public colorVariant: number = 0; // 0: Blue, 1: Green, 2: Yellow
+export interface RivalProfile {
+    name: string;
+    colorIndex: number;
+    skill: number; // 0.78..1.02 of player max speed
+    aggression: number; // 0.2..0.9
+    weapon: WeaponType;
+}
 
-    public segmentIndex: number = 0;
+export const RIVAL_ROSTER: RivalProfile[] = [
+    { name: 'NATASHA', colorIndex: 0, skill: 0.99, aggression: 0.75, weapon: 'chain' },
+    { name: 'BIFF', colorIndex: 1, skill: 0.96, aggression: 0.85, weapon: 'club' },
+    { name: 'SLATER', colorIndex: 2, skill: 0.94, aggression: 0.65, weapon: 'none' },
+    { name: 'VIPER', colorIndex: 3, skill: 0.92, aggression: 0.8, weapon: 'chain' },
+    { name: 'ROXY', colorIndex: 4, skill: 0.9, aggression: 0.6, weapon: 'none' },
+    { name: 'AXLE', colorIndex: 5, skill: 0.88, aggression: 0.7, weapon: 'club' },
+    { name: 'COBRA', colorIndex: 0, skill: 0.87, aggression: 0.55, weapon: 'none' },
+    { name: 'SLEDGE', colorIndex: 1, skill: 0.85, aggression: 0.75, weapon: 'club' },
+    { name: 'TRIXIE', colorIndex: 3, skill: 0.84, aggression: 0.5, weapon: 'none' },
+    { name: 'TORQUE', colorIndex: 4, skill: 0.82, aggression: 0.65, weapon: 'none' },
+    { name: 'VANDAL', colorIndex: 2, skill: 0.8, aggression: 0.7, weapon: 'none' }
+];
+
+export class Opponent {
+    public name: string;
+    public x: number;
+    public z: number;
+    public speed: number;
+    public maxSpeed: number;
+    public baseSkill: number;
+    public aggression: number;
+    public colorIndex: number;
+    public weapon: WeaponType;
+
+    public state: OpponentState = OpponentState.Cruising;
+    public lean: number = 0;
+    public normalizedWidth: number = 0.16;
+
+    public stamina: number = 100;
+    public maxStamina: number = 100;
+    public attackSide: -1 | 1 = 1;
+    public attackHitRegistered: boolean = false;
+    public hitFlashTimer: number = 0;
 
     private stateTimer: number = 0;
     private attackCooldown: number = 0;
-    private wipeOutDuration: number = 2000; // ms
+    private preferredLane: number;
+    private laneShiftTimer: number = 2;
 
-    constructor(x: number, z: number, maxSpeed: number) {
+    constructor(profile: RivalProfile, x: number, z: number) {
+        this.name = profile.name;
+        this.colorIndex = profile.colorIndex;
+        this.baseSkill = profile.skill;
+        this.aggression = profile.aggression;
+        this.weapon = profile.weapon;
         this.x = x;
         this.z = z;
-        this.maxSpeed = maxSpeed;
-        this.speed = maxSpeed * 0.9;
-        this.colorVariant = Math.floor(Math.random() * 3);
+        this.maxSpeed = MAX_SPEED_WORLD * profile.skill;
+        this.speed = 0;
+        this.preferredLane = x;
     }
 
-    public update(dt: number, playerZ: number, playerX: number, playerSpeed: number, trackLength: number) {
+    public isAttacking(): boolean {
+        return this.state === OpponentState.Punching || this.state === OpponentState.Kicking;
+    }
+
+    public update(
+        dt: number,
+        playerZ: number,
+        playerX: number,
+        playerSpeed: number,
+        allowRacing: boolean,
+        avoidX: number | null
+    ) {
+        if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
+        if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+
+        if (!allowRacing) return;
+
         if (this.state === OpponentState.WipeOut) {
-            this.handleWipeOut(dt);
-        } else {
-            this.aiLogic(dt, playerZ, playerX, playerSpeed, trackLength);
-
-            // Move Z
+            this.speed = Math.max(0, this.speed - dt * 5500);
             this.z += this.speed * dt;
-            if (this.z >= trackLength) this.z -= trackLength;
-            if (this.z < 0) this.z += trackLength;
-
-            // Update timers
-            if (this.stateTimer > 0) {
-                this.stateTimer -= dt * 1000;
-                if (this.stateTimer <= 0) {
-                    this.state = OpponentState.Cruising;
-                    this.lean = 0;
-                    this.attackCooldown = 2000; // 2s cooldown
-                }
+            this.stateTimer -= dt;
+            if (this.stateTimer <= 0 && this.speed < 200) {
+                this.state = OpponentState.Cruising;
+                this.stamina = 70;
+                this.speed = this.maxSpeed * 0.45;
+                this.lean = 0;
             }
-            if (this.attackCooldown > 0) {
-                this.attackCooldown -= dt * 1000;
-            }
-        }
-    }
-
-    private aiLogic(dt: number, playerZ: number, playerX: number, playerSpeed: number, trackLength: number) {
-        // Distance relative to player
-        let dist = this.z - playerZ;
-        while (dist >= trackLength/2) dist -= trackLength;
-        while (dist < -trackLength/2) dist += trackLength;
-
-        // Rubber-banding
-        let targetSpeed = playerSpeed * (0.95 + Math.random() * 0.1); // Match player speed roughly
-
-        // Catch up or slow down drastically if too far
-        if (dist < -1000) { // Far behind
-            targetSpeed = playerSpeed + 2000;
-        } else if (dist > 1000) { // Far ahead
-            targetSpeed = playerSpeed * 0.6;
+            return;
         }
 
-        // Clamp target speed
-        targetSpeed = Math.min(targetSpeed, this.maxSpeed);
-        targetSpeed = Math.max(targetSpeed, 0);
+        // Attack timer
+        if (this.isAttacking()) {
+            this.stateTimer -= dt;
+            if (this.stateTimer <= 0) {
+                this.state = OpponentState.Cruising;
+                this.attackCooldown = 1.2 + Math.random() * 0.8;
+            }
+        }
 
-        // Accelerate towards target
-        const accel = dt * 1000;
-        if (this.speed < targetSpeed) this.speed += accel;
-        else if (this.speed > targetSpeed) this.speed -= accel;
+        // Rubber-banding keeps pack competitive without feeling scripted
+        const distToPlayer = this.z - playerZ;
+        let targetSpeed = this.maxSpeed;
+        if (distToPlayer < -3200) {
+            targetSpeed = Math.min(MAX_SPEED_WORLD * 1.03, Math.max(this.maxSpeed, playerSpeed * 1.08));
+        } else if (distToPlayer > 5500) {
+            targetSpeed = this.maxSpeed * 0.84;
+        }
 
-        // Steering logic
-        const steerSpeed = dt * 0.8;
+        const accel = dt * 3600;
+        if (this.speed < targetSpeed) this.speed = Math.min(targetSpeed, this.speed + accel);
+        else this.speed = Math.max(targetSpeed, this.speed - accel * 0.8);
 
-        // Attack behavior
-        if (Math.abs(dist) < 500) {
-             const steerDir = (playerX - this.x);
+        this.z += this.speed * dt;
 
-             // If player is close, move towards them to block/attack
-             if (Math.abs(steerDir) > 0.1) {
-                 const dir = steerDir > 0 ? 1 : -1;
-                 this.x += dir * steerSpeed;
-                 this.lean = dir; // Lean into turn
-             } else {
-                 this.lean = 0;
-             }
+        // Steering: avoid traffic first, else duel player if close, else hold lane
+        let desiredX = this.preferredLane;
+        const closeToPlayer = Math.abs(distToPlayer) < 420;
 
-             // Attack Logic
-             if (Math.abs(dist) < 200 && Math.abs(steerDir) < 0.3 && this.state === OpponentState.Cruising && this.attackCooldown <= 0) {
-                 if (Math.random() < 0.05) { // Chance per frame
-                     this.state = Math.random() > 0.5 ? OpponentState.Punching : OpponentState.Kicking;
-                     this.stateTimer = 500;
-                     this.lean = 0; // Straighten up to attack?
-                 }
-             }
+        if (avoidX !== null) {
+            desiredX = avoidX >= 0 ? -0.68 : 0.68;
+        } else if (closeToPlayer && this.aggression > 0.45) {
+            // Pull alongside player for a brawl
+            const offset = this.x < playerX ? -0.22 : 0.22;
+            desiredX = Math.max(-0.85, Math.min(0.85, playerX + offset));
         } else {
-             // Center lane drift when alone
-             if (Math.abs(this.x) > 0.1) {
-                 this.x += (this.x > 0 ? -1 : 1) * steerSpeed * 0.5;
-                 this.lean = (this.x > 0 ? -1 : 1) * 0.5;
-             } else {
-                 this.lean = 0;
-             }
+            this.laneShiftTimer -= dt;
+            if (this.laneShiftTimer <= 0) {
+                this.laneShiftTimer = 2.5 + Math.random() * 3.5;
+                this.preferredLane = (Math.random() * 1.4) - 0.7;
+            }
         }
 
-        // Clamp X
-        this.x = Math.max(-1, Math.min(1, this.x));
+        const dx = desiredX - this.x;
+        const steerSpeed = dt * 1.15;
+        if (Math.abs(dx) > 0.04) {
+            const dir = dx > 0 ? 1 : -1;
+            this.x += dir * Math.min(Math.abs(dx), steerSpeed);
+            this.lean = dir * 0.75;
+        } else {
+            this.lean *= 0.85;
+        }
+        this.x = Math.max(-0.92, Math.min(0.92, this.x));
+
+        // Melee attack check when riding shoulder-to-shoulder with player
+        if (
+            Math.abs(distToPlayer) < 220 &&
+            Math.abs(playerX - this.x) < 0.34 &&
+            this.state === OpponentState.Cruising &&
+            this.attackCooldown <= 0
+        ) {
+            if (Math.random() < this.aggression * dt * 2.1) {
+                this.attackSide = playerX >= this.x ? 1 : -1;
+                this.state = Math.random() > 0.35 ? OpponentState.Punching : OpponentState.Kicking;
+                this.stateTimer = 0.34;
+                this.attackHitRegistered = false;
+            }
+        }
     }
 
-    private handleWipeOut(dt: number) {
-        this.speed -= (dt * 2000);
-        if (this.speed < 0) this.speed = 0;
-
-        this.stateTimer -= dt * 1000;
-        if (this.stateTimer <= 0 && this.speed === 0) {
-            this.state = OpponentState.Cruising;
-            this.speed = this.maxSpeed * 0.5;
-            this.lean = 0;
+    public takeDamage(amount: number, pushX: number): boolean {
+        if (this.state === OpponentState.WipeOut) return false;
+        this.stamina = Math.max(0, this.stamina - amount);
+        this.x = Math.max(-1.25, Math.min(1.25, this.x + pushX));
+        this.hitFlashTimer = 0.22;
+        if (this.stamina <= 0) {
+            this.triggerWipeOut();
+            return true;
         }
+        return false;
     }
 
     public triggerWipeOut() {
         if (this.state !== OpponentState.WipeOut) {
             this.state = OpponentState.WipeOut;
-            this.stateTimer = this.wipeOutDuration;
+            this.stateTimer = 2.6;
+            this.hitFlashTimer = 0.3;
         }
     }
 }

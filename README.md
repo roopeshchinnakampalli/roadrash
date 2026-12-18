@@ -1,75 +1,45 @@
-# Road Rash
+# Road Rash — Classic Browser Edition
 
-A modern remake of the legendary bike racing game from the DOS era, built with TypeScript and rendered using HTML5 Canvas.
+A faithful browser remake of the legendary DOS/Genesis motorcycle combat racing game **Road Rash**, built with TypeScript, HTML5 Canvas (2.5D pseudo-3D engine), procedural pixel-art assets, and a Web Audio API retro sound engine.
 
-## Description
+## Features (Milestone 1)
 
-This project is a tribute to the classic game Road Rash. It aims to recreate the thrilling experience of high-speed motorcycle racing combined with combat. Race against opponents, kick and punch them to take the lead, and try to finish the race without wiping out.
-
-## Features
-
-- Endless road generation with curves and hills
-- Player and opponent characters with animations
-- Bike combat: punch and kick your opponents
-- Collision detection with roadside objects and other racers
-- Basic physics for player and opponent movement
+- **Authentic 2.5D Pseudo-3D Road Engine**: Sweeping curves, blind hills, crest jumps ("BIG AIR!"), seamless periodic parallax skies/mountains, and zero-seam textured asphalt with double-yellow center dividers and curbing.
+- **2 Classic Stages**:
+  - **Pacific Coast** (Highway 1, California) — sunlit ocean cliffs, California palms, billboards, sweeping coastal bends.
+  - **Sierra Nevada** (Alpine Pass) — snow-capped Sierra peaks, pine forests, granite boulders, steeper hills, heavier traffic and police patrols.
+- **Full Road Rash Combat & Weapons**:
+  - Smart left/right directional **Punch** and **Heavy Kick** (boot rivals into oncoming traffic!).
+  - Knock down or counter armed rivals to **steal their Club or Chain**.
+  - Wipeout tumble + animated **run-back-to-bike** recovery.
+- **Traffic & Police Pursuits**:
+  - Oncoming left-lane traffic (headlights) and slower same-direction vehicles.
+  - Flashing red/blue **Police bikes** (Officer O'Leary & crew) that pursue speeders and trigger **BUSTED!** if you wipe out near them.
+- **Classic Cockpit Dashboard HUD**:
+  - Working **Left & Right Rearview Mirrors** reflecting trailing rivals, traffic, and police.
+  - Analog **Speedometer (MPH)**, **RPM Tachometer** with 5 gears, **Rider Stamina**, **Bike Integrity**, and live **Rival Condition** bar.
+- **Procedural Web Audio Synthesizer**: RPM-mapped 5-gear engine, combat impacts, crash SFX, distance-modulated police siren, countdown tones, and a 90s synth-rock bassline loop.
 
 ## Getting Started
 
-### Prerequisites
+```bash
+npm install
+npm start
+```
 
-- [Node.js](https://nodejs.org/) and [npm](https://www.npmjs.com/)
-
-### Installation and Running
-
-1.  Clone the repository:
-    ```bash
-    git clone https://github.com/roopeshchinnakampalli/roadrash.git
-    ```
-2.  Navigate to the project directory:
-    ```bash
-    cd roadrash
-    ```
-3.  Install the dependencies:
-    ```bash
-    npm install
-    ```
-4.  Start the development server:
-    ```bash
-    npm start
-    ```
-    This will open the game in your default browser.
-
-### Building for Production
-
-To create a production build, run:
+### Production Build
 
 ```bash
 npm run build
 ```
 
-This will generate a `dist` folder with the bundled application.
+## Controls
 
-## How to Play
-
-
-
--   **Accelerate:** Up Arrow
-
--   **Brake:** Down Arrow
-
--   **Steer Left:** Left Arrow
-
--   **Steer Right:** Right Arrow
-
--   **Punch:** A
-
--   **Kick:** S
-
-
-
-## Contributing
-
-
-
-Contributions are welcome! If you have any ideas, suggestions, or bug reports, please open an issue or submit a pull request.
+- **Throttle:** `↑` or `W`
+- **Brake:** `↓`
+- **Steer / Lean:** `←` / `→`
+- **Punch / Swing Weapon:** `A`, `Z`, or `Space`
+- **Heavy Kick:** `S` or `X`
+- **Pause / Menu:** `P` or `Esc`
+- **Quick Restart:** `R`
+- **Mute Audio:** `M`
